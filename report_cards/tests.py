@@ -931,6 +931,140 @@ class ProfileAndCatalogTests(TestCase):
         self.assertEqual(question.options.get(), answer)
 
 
+class StudentTestHistoryTests(TestCase):
+    def create_student(self, username, name):
+        user = get_user_model().objects.create_user(username=username)
+        student = Student.objects.create(
+            user=user,
+            name=name,
+            email=f"{username}@example.com",
+            phone="555-0100",
+        )
+        return user, student
+
+    def create_attempt(self, student, subject, question, selected_option):
+        attempt = TestAttempt.objects.create(
+            student=student,
+            subject=subject,
+            completed_at=timezone.now(),
+        )
+        TestResult.objects.create(
+            attempt=attempt,
+            question=question,
+            selected_option=selected_option,
+        )
+        return attempt
+
+    def setUp(self):
+        self.user, self.student = self.create_student(
+            "historystudent",
+            "History Student",
+        )
+        self.subject = Subject.objects.create(name="Algebra")
+        self.question = Question.objects.create(
+            subject=self.subject,
+            question_text="What is 2 + 2?",
+        )
+        self.correct_option = Option.objects.create(
+            question=self.question,
+            option_text="4",
+            is_answer=True,
+        )
+        self.wrong_option = Option.objects.create(
+            question=self.question,
+            option_text="5",
+        )
+        self.client.force_login(self.user)
+
+    def test_dashboard_shows_only_logged_in_students_completed_attempts(self):
+        _, other_student = self.create_student("otherhistory", "Other Student")
+        other_subject = Subject.objects.create(name="Geography")
+        other_question = Question.objects.create(
+            subject=other_subject,
+            question_text="Where is Rome?",
+        )
+        other_option = Option.objects.create(
+            question=other_question,
+            option_text="Italy",
+            is_answer=True,
+        )
+        self.create_attempt(
+            self.student,
+            self.subject,
+            self.question,
+            self.correct_option,
+        )
+        self.create_attempt(other_student, other_subject, other_question, other_option)
+        TestAttempt.objects.create(student=self.student, subject=self.subject)
+
+        response = self.client.get(reverse("student_dashboard"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Algebra")
+        self.assertNotContains(response, "Geography")
+        self.assertEqual(response.context["paginator"].count, 1)
+
+    def test_dashboard_sorts_scores_and_paginates_history(self):
+        attempts = [
+            self.create_attempt(
+                self.student,
+                self.subject,
+                self.question,
+                self.wrong_option if index == 0 else self.correct_option,
+            )
+            for index in range(11)
+        ]
+
+        response = self.client.get(
+            reverse("student_dashboard"),
+            {"sort": "score_asc", "page": 2},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["page_obj"].number, 2)
+        self.assertEqual(len(response.context["attempts"]), 1)
+        self.assertEqual(response.context["attempts"][0].score, 100)
+        self.assertContains(response, "sort=score_asc&amp;page=1")
+
+        first_page = self.client.get(
+            reverse("student_dashboard"),
+            {"sort": "score_asc", "page": 1},
+        )
+        self.assertEqual(first_page.context["attempts"][0].pk, attempts[0].pk)
+        self.assertEqual(first_page.context["attempts"][0].score, 0)
+
+    def test_result_detail_is_owner_only_and_shows_answer_review(self):
+        own_attempt = self.create_attempt(
+            self.student,
+            self.subject,
+            self.question,
+            self.wrong_option,
+        )
+        _, other_student = self.create_student("privatehistory", "Private Student")
+        other_attempt = self.create_attempt(
+            other_student,
+            self.subject,
+            self.question,
+            self.correct_option,
+        )
+
+        response = self.client.get(
+            reverse("student_test_result", args=(own_attempt.pk,)),
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Your answer:")
+        self.assertContains(response, "Correct answer:")
+        self.assertContains(response, "4")
+        self.assertEqual(response.context["score_percent"], 0)
+        self.assertEqual(
+            self.client.get(
+                reverse("student_test_result", args=(other_attempt.pk,)),
+            ).status_code,
+            404,
+        )
+
+
 class ContactMessageTests(TestCase):
     def create_student(self, *, email="student@example.com", profile=True):
         user = get_user_model().objects.create_user(

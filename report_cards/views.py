@@ -11,7 +11,16 @@ from django.core.exceptions import PermissionDenied
 from django.core.paginator import Paginator
 from django.core.mail import send_mail
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import (
+    Case,
+    Count,
+    ExpressionWrapper,
+    F,
+    FloatField,
+    Q,
+    Value,
+    When,
+)
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
@@ -38,6 +47,7 @@ from .models import (
     StudentOTP,
     StudentProfileChange,
     Subject,
+    TestAttempt,
 )
 
 OTP_EXPIRATION = timedelta(minutes=10)
@@ -523,14 +533,113 @@ def student_dashboard(request):
     return render(
         request,
         "report_cards/student_dashboard.html",
+        _student_dashboard_context(
+            request,
+            student,
+            ContactMessageForm(),
+        ),
+    )
+
+
+def _student_dashboard_context(request, student, contact_form):
+    sort_options = {
+        "date_desc": ("-completed_at", "-pk"),
+        "date_asc": ("completed_at", "pk"),
+        "subject_asc": ("subject__name", "-completed_at", "-pk"),
+        "subject_desc": ("-subject__name", "-completed_at", "-pk"),
+        "score_desc": ("-score", "-completed_at", "-pk"),
+        "score_asc": ("score", "-completed_at", "-pk"),
+    }
+    sort = request.GET.get("sort", "date_desc")
+    if sort not in sort_options:
+        sort = "date_desc"
+
+    attempts = TestAttempt.objects.none()
+    if student:
+        attempts = (
+            TestAttempt.objects.filter(
+                student=student,
+                completed_at__isnull=False,
+            )
+            .select_related("subject")
+            .annotate(
+                result_count=Count("results", distinct=True),
+                correct_count=Count(
+                    "results",
+                    filter=Q(results__selected_option__is_answer=True),
+                    distinct=True,
+                ),
+            )
+            .annotate(
+                score=Case(
+                    When(
+                        result_count__gt=0,
+                        then=ExpressionWrapper(
+                            F("correct_count") * 100.0 / F("result_count"),
+                            output_field=FloatField(),
+                        ),
+                    ),
+                    default=Value(0.0),
+                    output_field=FloatField(),
+                )
+            )
+            .order_by(*sort_options[sort])
+        )
+
+    paginator = Paginator(attempts, 10)
+    page_obj = paginator.get_page(request.GET.get("page"))
+    for attempt in page_obj.object_list:
+        attempt.score_percent = round(attempt.score, 1)
+
+    return {
+        "student": student,
+        "display_name": (
+            student.name
+            if student
+            else request.user.get_full_name() or request.user.get_username()
+        ),
+        "contact_form": contact_form,
+        "attempts": page_obj.object_list,
+        "page_obj": page_obj,
+        "paginator": paginator,
+        "is_paginated": page_obj.has_other_pages(),
+        "sort": sort,
+    }
+
+
+@login_required
+def student_test_result(request, attempt_id):
+    attempt = get_object_or_404(
+        TestAttempt.objects.select_related("subject", "student"),
+        pk=attempt_id,
+        student__user=request.user,
+        completed_at__isnull=False,
+    )
+    results = list(
+        attempt.results.select_related(
+            "question",
+            "selected_option",
+        )
+        .prefetch_related("question__options")
+        .order_by("question_id")
+    )
+    correct_count = sum(result.is_correct for result in results)
+    result_count = len(results)
+    return render(
+        request,
+        "report_cards/student_test_result.html",
         {
-            "student": student,
-            "display_name": (
-                student.name
-                if student
-                else request.user.get_full_name() or request.user.get_username()
+            "attempt": attempt,
+            "results": results,
+            "correct_count": correct_count,
+            "result_count": result_count,
+            "score_percent": (
+                round(correct_count * 100 / result_count, 1)
+                if result_count
+                else 0
             ),
-            "contact_form": ContactMessageForm(),
+            "sort": request.GET.get("sort", "date_desc"),
+            "page": request.GET.get("page", "1"),
         },
     )
 
@@ -569,15 +678,7 @@ def student_contact_create(request):
     return render(
         request,
         "report_cards/student_dashboard.html",
-        {
-            "student": student,
-            "display_name": (
-                student.name
-                if student
-                else request.user.get_full_name() or request.user.get_username()
-            ),
-            "contact_form": form,
-        },
+        _student_dashboard_context(request, student, form),
     )
 
 

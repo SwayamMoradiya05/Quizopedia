@@ -39,6 +39,7 @@ from report_cards.views import (
     student_contact_create,
     student_otp_verify,
     student_profile_edit,
+    student_test_result,
 )
 
 urlpatterns = [
@@ -93,6 +94,11 @@ urlpatterns = [
         'dashboard/student/contact/',
         student_contact_create,
         name='student_contact_create',
+    ),
+    path(
+        'dashboard/student/tests/<int:attempt_id>/',
+        student_test_result,
+        name='student_test_result',
     ),
     path('profile/', profile, name='profile'),
     path('profile/student/edit/', student_profile_edit, name='student_profile_edit'),
