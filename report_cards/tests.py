@@ -1065,6 +1065,131 @@ class StudentTestHistoryTests(TestCase):
         )
 
 
+class StudentTestTakingTests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(username="quizstudent")
+        self.student = Student.objects.create(
+            user=self.user,
+            name="Quiz Student",
+            email="quizstudent@example.com",
+            phone="555-0100",
+        )
+        self.subject = Subject.objects.create(
+            name="Test Biology",
+            description="Explore living systems.",
+        )
+        self.question = Question.objects.create(
+            subject=self.subject,
+            question_text="Which organ pumps blood?",
+        )
+        self.correct_option = Option.objects.create(
+            question=self.question,
+            option_text="Heart",
+            is_answer=True,
+        )
+        self.wrong_option = Option.objects.create(
+            question=self.question,
+            option_text="Lung",
+        )
+        self.client.force_login(self.user)
+
+    def test_subject_selection_shows_ready_subjects_and_starts_a_test(self):
+        unavailable = Subject.objects.create(name="Unavailable Subject")
+        response = self.client.get(reverse("student_subject_selection"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Test Biology")
+        self.assertContains(response, "1 question")
+        self.assertNotContains(response, unavailable.name)
+
+        response = self.client.post(
+            reverse("student_test_start", args=(self.subject.pk,)),
+        )
+
+        attempt = TestAttempt.objects.get(student=self.student, subject=self.subject)
+        self.assertRedirects(
+            response,
+            reverse("student_test_take", args=(attempt.pk,)),
+        )
+        self.assertEqual(attempt.results.count(), 1)
+
+    def test_test_submission_records_answers_and_completes_attempt(self):
+        attempt = TestAttempt.objects.create(
+            student=self.student,
+            subject=self.subject,
+        )
+        TestResult.objects.create(attempt=attempt, question=self.question)
+
+        response = self.client.get(reverse("student_test_take", args=(attempt.pk,)))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Which organ pumps blood?")
+        self.assertContains(response, "Submit answers")
+
+        response = self.client.post(
+            reverse("student_test_take", args=(attempt.pk,)),
+            {f"answer_{self.question.pk}": self.correct_option.pk},
+        )
+
+        attempt.refresh_from_db()
+        self.assertIsNotNone(attempt.completed_at)
+        self.assertEqual(
+            attempt.results.get().selected_option,
+            self.correct_option,
+        )
+        self.assertRedirects(
+            response,
+            reverse("student_test_result", args=(attempt.pk,)),
+        )
+        self.assertEqual(
+            self.client.get(reverse("student_test_take", args=(attempt.pk,))).status_code,
+            404,
+        )
+
+    def test_test_rejects_an_option_from_another_question_without_completing(self):
+        other_question = Question.objects.create(
+            subject=self.subject,
+            question_text="Which organ helps you breathe?",
+        )
+        other_option = Option.objects.create(
+            question=other_question,
+            option_text="Heart",
+            is_answer=True,
+        )
+        attempt = TestAttempt.objects.create(
+            student=self.student,
+            subject=self.subject,
+        )
+        TestResult.objects.create(attempt=attempt, question=self.question)
+
+        response = self.client.post(
+            reverse("student_test_take", args=(attempt.pk,)),
+            {f"answer_{self.question.pk}": other_option.pk},
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertContains(response, "One of your answers was invalid", status_code=400)
+        attempt.refresh_from_db()
+        self.assertIsNone(attempt.completed_at)
+        self.assertIsNone(attempt.results.get().selected_option)
+
+    def test_test_rejects_malformed_option_id_without_server_error(self):
+        attempt = TestAttempt.objects.create(
+            student=self.student,
+            subject=self.subject,
+        )
+        TestResult.objects.create(attempt=attempt, question=self.question)
+
+        response = self.client.post(
+            reverse("student_test_take", args=(attempt.pk,)),
+            {f"answer_{self.question.pk}": "not-an-option"},
+        )
+
+        self.assertEqual(response.status_code, 400)
+        attempt.refresh_from_db()
+        self.assertIsNone(attempt.completed_at)
+
+
 class ContactMessageTests(TestCase):
     def create_student(self, *, email="student@example.com", profile=True):
         user = get_user_model().objects.create_user(

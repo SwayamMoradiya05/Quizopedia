@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{{ attempt.subject.name }} test | Quizopedia</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    <style>
+        :root { --ink: #26332f; --muted: #718078; --green: #29443d; --line: #e4e9e4; }
+        * { box-sizing: border-box; }
+        body { margin: 0; min-height: 100vh; background: #f6f7f3; color: var(--ink); font-family: Inter, "Segoe UI", Arial, sans-serif; }
+        header { display: flex; align-items: center; justify-content: space-between; padding: 17px clamp(20px, 6vw, 76px); border-bottom: 1px solid var(--line); background: #fff; }
+        .brand { display: flex; align-items: center; gap: 10px; font-weight: 750; }
+        .mark { display: grid; width: 34px; height: 34px; place-items: center; border-radius: 10px; background: var(--green); color: #fff; }
+        .test-label { color: var(--muted); font-size: 13px; }
+        main { width: min(760px, calc(100% - 36px)); margin: 38px auto 60px; }
+        .topline { display: flex; justify-content: space-between; align-items: end; gap: 16px; margin-bottom: 22px; }
+        .eyebrow { color: #a0732c; font-size: 11px; font-weight: 750; letter-spacing: 1.5px; text-transform: uppercase; }
+        h1 { margin: 6px 0 0; font-family: Georgia, "Times New Roman", serif; font-size: clamp(30px, 6vw, 40px); font-weight: 400; }
+        .count { color: var(--muted); font-size: 13px; white-space: nowrap; }
+        .instructions { margin: 0 0 20px; color: var(--muted); font-size: 14px; }
+        .question { margin-bottom: 16px; padding: 24px; border: 1px solid var(--line); border-radius: 13px; background: #fff; box-shadow: 0 8px 26px #26332f08; }
+        .question h2 { margin: 0 0 18px; font-size: 17px; font-weight: 650; line-height: 1.55; }
+        .option { display: flex; align-items: flex-start; gap: 12px; margin: 9px 0 0; padding: 13px 15px; border: 1px solid #e8ece8; border-radius: 9px; color: #45554d; cursor: pointer; line-height: 1.45; }
+        .option:hover { border-color: #9ab6a2; background: #f7faf7; }
+        .option input { flex: 0 0 auto; margin: 2px 0 0; accent-color: var(--green); }
+        .actions { display: flex; justify-content: space-between; align-items: center; gap: 15px; margin-top: 24px; }
+        .cancel { color: #53665b; font-size: 14px; font-weight: 650; text-decoration: none; }
+        .submit { padding: 12px 19px; border: 0; border-radius: 8px; background: var(--green); color: #fff; font: inherit; font-size: 14px; font-weight: 650; cursor: pointer; }
+        .submit:hover { background: #1d362f; }
+        .notice { margin-bottom: 18px; }
+        @media (max-width: 520px) { header { padding: 14px 18px; } .test-label { max-width: 45%; text-align: right; } main { margin-top: 28px; } .question { padding: 19px; } .actions { align-items: stretch; flex-direction: column-reverse; } .submit { width: 100%; } .cancel { text-align: center; } }
+    </style>
+</head>
+<body>
+    <header>
+        <div class="brand"><span class="mark" aria-hidden="true">Q</span> Quizopedia</div>
+        <div class="test-label">{{ attempt.subject.name }} · Practice test</div>
+    </header>
+    <main>
+        {% for message in messages %}
+            <div class="alert alert-danger notice" role="alert">{{ message }}</div>
+        {% endfor %}
+        <div class="topline">
+            <div>
+                <div class="eyebrow">Take your time</div>
+                <h1>{{ attempt.subject.name }}</h1>
+            </div>
+            <div class="count">{{ results|length }} question{{ results|length|pluralize }}</div>
+        </div>
+        <p class="instructions">Choose one answer for each question. You may leave a question blank; your answers are saved when you submit.</p>
+        <form method="post">
+            {% csrf_token %}
+            {% for result in results %}
+                <fieldset class="question">
+                    <legend class="visually-hidden">Question {{ forloop.counter }}</legend>
+                    <h2>{{ forloop.counter }}. {{ result.question.question_text }}</h2>
+                    {% for option in result.question.options.all %}
+                        <label class="option">
+                            <input type="radio" name="answer_{{ result.question_id }}" value="{{ option.pk }}"
+                                   {% if result.selected_option_id == option.pk %}checked{% endif %}>
+                            <span>{{ option.option_text }}</span>
+                        </label>
+                    {% endfor %}
+                </fieldset>
+            {% endfor %}
+            <div class="actions">
+                <a class="cancel" href="{% url 'student_subject_selection' %}">Leave this test</a>
+                <button class="submit" type="submit">Submit answers</button>
+            </div>
+        </form>
+    </main>
+</body>
+</html>

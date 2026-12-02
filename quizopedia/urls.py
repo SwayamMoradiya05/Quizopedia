@@ -15,6 +15,8 @@ Including another URLconf
     2. Add a URL to urlpatterns:  path('blog/', include('blog.urls'))
 """
 from django.contrib import admin
+from django.conf import settings
+from django.conf.urls.static import static
 from django.urls import include, path
 
 from report_cards.views import (
@@ -37,6 +39,9 @@ from report_cards.views import (
     subject_update,
     student_dashboard,
     student_contact_create,
+    student_subject_selection,
+    student_test_start,
+    student_test_take,
     student_otp_verify,
     student_profile_edit,
     student_test_result,
@@ -91,6 +96,21 @@ urlpatterns = [
     ),
     path('dashboard/student/', student_dashboard, name='student_dashboard'),
     path(
+        'dashboard/student/subjects/',
+        student_subject_selection,
+        name='student_subject_selection',
+    ),
+    path(
+        'dashboard/student/subjects/<int:subject_id>/start/',
+        student_test_start,
+        name='student_test_start',
+    ),
+    path(
+        'dashboard/student/tests/<int:attempt_id>/take/',
+        student_test_take,
+        name='student_test_take',
+    ),
+    path(
         'dashboard/student/contact/',
         student_contact_create,
         name='student_contact_create',
@@ -108,3 +128,6 @@ urlpatterns = [
         name='review_student_profile_change',
     ),
 ]
+
+if settings.DEBUG:
+    urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)

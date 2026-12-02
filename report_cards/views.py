@@ -48,6 +48,7 @@ from .models import (
     StudentProfileChange,
     Subject,
     TestAttempt,
+    TestResult,
 )
 
 OTP_EXPIRATION = timedelta(minutes=10)
@@ -538,6 +539,134 @@ def student_dashboard(request):
             student,
             ContactMessageForm(),
         ),
+    )
+
+
+def _available_test_questions(subject):
+    return (
+        Question.objects.filter(subject=subject)
+        .annotate(
+            option_count=Count("options"),
+            correct_option_count=Count(
+                "options",
+                filter=Q(options__is_answer=True),
+            ),
+        )
+        .filter(option_count__gte=2, correct_option_count=1)
+        .prefetch_related("options")
+        .order_by("pk")
+    )
+
+
+@login_required
+def student_subject_selection(request):
+    if _is_admin(request.user):
+        raise PermissionDenied
+
+    student = Student.objects.filter(user=request.user).first()
+    subjects = list(Subject.objects.order_by("name"))
+    for subject in subjects:
+        subject.test_questions = list(_available_test_questions(subject))
+    subjects = [subject for subject in subjects if subject.test_questions]
+
+    return render(
+        request,
+        "report_cards/student_subject_selection.html",
+        {"student": student, "subjects": subjects},
+    )
+
+
+@login_required
+@require_POST
+def student_test_start(request, subject_id):
+    if _is_admin(request.user):
+        raise PermissionDenied
+
+    student = Student.objects.filter(user=request.user).first()
+    if student is None:
+        raise PermissionDenied
+
+    subject = get_object_or_404(Subject, pk=subject_id)
+    questions = list(_available_test_questions(subject))
+    if not questions:
+        messages.error(request, "This subject does not have a ready test yet.")
+        return redirect("student_subject_selection")
+
+    with transaction.atomic():
+        attempt = TestAttempt.objects.create(student=student, subject=subject)
+        TestResult.objects.bulk_create(
+            [
+                TestResult(attempt=attempt, question=question)
+                for question in questions
+            ]
+        )
+    return redirect("student_test_take", attempt_id=attempt.pk)
+
+
+@login_required
+def student_test_take(request, attempt_id):
+    if _is_admin(request.user):
+        raise PermissionDenied
+
+    attempt = get_object_or_404(
+        TestAttempt.objects.select_related("subject", "student"),
+        pk=attempt_id,
+        student__user=request.user,
+        completed_at__isnull=True,
+    )
+    results = list(
+        attempt.results.select_related("question", "selected_option")
+        .prefetch_related("question__options")
+        .order_by("question_id")
+    )
+    if not results:
+        messages.error(request, "This test has no questions to answer.")
+        return redirect("student_subject_selection")
+
+    if request.method == "POST":
+        selected_options = {}
+        for result in results:
+            option_id = request.POST.get(f"answer_{result.question_id}")
+            if not option_id:
+                selected_options[result.pk] = None
+                continue
+            try:
+                option_pk = int(option_id)
+            except ValueError:
+                option_pk = None
+            option = (
+                Option.objects.filter(
+                    pk=option_pk,
+                    question_id=result.question_id,
+                ).first()
+                if option_pk is not None
+                else None
+            )
+            if option is None:
+                messages.error(
+                    request,
+                    "One of your answers was invalid. Please review the options and try again.",
+                )
+                return render(
+                    request,
+                    "report_cards/student_test_take.html",
+                    {"attempt": attempt, "results": results},
+                    status=400,
+                )
+            selected_options[result.pk] = option
+
+        with transaction.atomic():
+            for result in results:
+                result.selected_option = selected_options[result.pk]
+                result.save(update_fields=("selected_option",))
+            attempt.completed_at = timezone.now()
+            attempt.save(update_fields=("completed_at",))
+        return redirect("student_test_result", attempt_id=attempt.pk)
+
+    return render(
+        request,
+        "report_cards/student_test_take.html",
+        {"attempt": attempt, "results": results},
     )
 
 
